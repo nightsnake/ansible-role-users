@@ -1,27 +1,86 @@
 ---
-users: []
+# =============================================================================
+# Managed users
+# =============================================================================
+# Each entry is a dict understood by `ansible.builtin.user`, plus role extras:
+#
+#   - name: snake
+#     shell: "/bin/bash"
+#     groups: [sudo, docker]
+#     append: true
+#     nopasswd: true          # drop a /etc/sudoers.d/ansible-<name> NOPASSWD rule
+#     ssh_key:                # list of authorized public keys
+#       - "ssh-ed25519 AAAA..."
+#     ssh_key_exclusive: true # replace authorized_keys with exactly these keys
+#     state: present          # present | absent
+#
+# `users_default` and `users` are treated identically; they are provided as two
+# lists only for your convenience when grouping them in your inventory.
 users_default: []
+users: []
 
-# Example
-#users_default:
-#  - name: snake
-#    shell: "/bin/bash"
-#    nopasswd: yes
-#    state: present
-#    ssh_key: 
-#      - "ssh-rsa <...>"
-#      - "ssh-rsa <...>"
+# Extra groups to create (beyond the per-user group the role always makes).
+users_groups: []
 
-#users:
-#  - name: additional_user
-#    shell: "/bin/bash"
-#    nopasswd: yes
-#    state: present
-#    homedir: /home/additional_user
-#    ssh_key: 
-#      - "ssh-rsa <...>"
+# Usernames to remove from the host (home directory included).
+users_remove: []
 
+# =============================================================================
+# SSH key handling
+# =============================================================================
+# Global default for `ssh_key_exclusive`: when true, each managed user's
+# authorized_keys is *replaced* with exactly the keys listed in vars (every
+# other key is removed). Set this to rotate a key. Per-user `ssh_key_exclusive`
+# overrides it.
+users_ssh_key_exclusive: false
 
-users_tg_notifications: false
-users_tg_token: "your_tg_bot_token"
-users_tg_group: "your_group_id or name"
+# =============================================================================
+# Unknown user removal (opt-in)
+# =============================================================================
+# When true, remove any local user that is NOT listed in `users`/`users_default`
+# nor in `users_keep_users`, has a uid >= `users_min_uid` and a real login shell
+# (i.e. not one of `users_nologin_shells`). Useful for enforcing a clean slate:
+# add the new user and drop everyone else.
+users_remove_unknown: false
+
+# Users that are always kept even when not mentioned in the vars.
+users_keep_users:
+  - root
+
+# Only users with a uid at or above this value are considered for removal
+# (system/service accounts live below it).
+users_min_uid: 1000
+
+# Shells that mark a non-interactive (service) account; such users are never
+# removed by `users_remove_unknown`.
+users_nologin_shells:
+  - /usr/sbin/nologin
+  - /sbin/nologin
+  - /bin/false
+  - /usr/bin/false
+  - /bin/sync
+  - /sbin/shutdown
+  - /sbin/halt
+
+# =============================================================================
+# Login notifications (opt-in)
+# =============================================================================
+# When enabled, the role installs hooks that notify on SSH login and on
+# privilege escalation (sudo / su). Notifications are sent to Telegram, with an
+# optional email fallback.
+users_notifications_enabled: false
+
+# Telegram bot token and target chat (group id, channel or username).
+users_tg_token: ""
+users_tg_group: ""
+
+# Optional: if Telegram is unreachable, send the notification to this email
+# address instead. A mail client (bsd-mailx / mailx) is installed automatically.
+users_notification_email: ""
+
+# Subject prefix used for email fallback notifications.
+users_notification_subject_prefix: "[login-notify]"
+
+# Seconds to collect login events before they are sent as a single batched
+# notification (an ansible run produces many events in a short burst).
+users_notification_batch_window: 10

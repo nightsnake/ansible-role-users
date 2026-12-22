@@ -1,3 +1,2 @@
-#SPDX-License-Identifier: MIT-0
 ---
-# handlers file for nightsnake.users
+# This role does not restart any services, so no handlers are required.
