@@ -1,0 +1,32 @@
+---
+- name: Prepare
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    # Seed users that the role's users_remove_unknown should (or should not) remove.
+    - name: Create removable stray users
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        uid: "{{ item.uid }}"
+        shell: /bin/bash
+        state: present
+      loop:
+        - name: stray1
+          uid: 1500
+        - name: stray2
+          uid: 1501
+
+    - name: Create a service account (nologin shell)
+      ansible.builtin.user:
+        name: svcacct
+        uid: 1502
+        shell: /usr/sbin/nologin
+        state: present
+
+    - name: Create a low-uid user (below users_min_uid)
+      ansible.builtin.user:
+        name: lowuser
+        uid: 500
+        shell: /bin/bash
+        state: present

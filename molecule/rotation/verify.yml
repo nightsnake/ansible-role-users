@@ -1,0 +1,16 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Read carol authorized_keys
+      ansible.builtin.slurp:
+        src: /home/carol/.ssh/authorized_keys
+      register: _carol_keys
+
+    - name: Assert only the new key remains
+      ansible.builtin.assert:
+        that:
+          - "'new@example' in (_carol_keys.content | b64decode)"
+          - "'stale@example' not in (_carol_keys.content | b64decode)"

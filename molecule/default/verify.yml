@@ -1,0 +1,121 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Gather passwd and group facts
+      ansible.builtin.getent:
+        database: "{{ item }}"
+      loop:
+        - passwd
+        - group
+
+    - name: Assert users exist
+      ansible.builtin.assert:
+        that:
+          - "'alice' in ansible_facts.getent_passwd"
+          - "'bob' in ansible_facts.getent_passwd"
+
+    - name: Assert extra group exists
+      ansible.builtin.assert:
+        that:
+          - "'ops' in ansible_facts.getent_group"
+          - "'devs' in ansible_facts.getent_group"
+
+    - name: Read alice authorized_keys
+      ansible.builtin.slurp:
+        src: /home/alice/.ssh/authorized_keys
+      register: _alice_keys
+
+    - name: Assert alice key present
+      ansible.builtin.assert:
+        that:
+          - "'alice@example' in (_alice_keys.content | b64decode)"
+
+    - name: Check bob passwordless sudo file
+      ansible.builtin.stat:
+        path: /etc/sudoers.d/ansible-bob
+      register: _bob_sudoers
+
+    - name: Assert bob sudoers file present
+      ansible.builtin.assert:
+        that:
+          - _bob_sudoers.stat.exists
+
+    - name: Check notification files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/local/bin/tg-send.sh
+        - /usr/local/bin/login-notify
+        - /etc/profile.d/login-notify.sh
+      register: _notify_files
+
+    - name: Assert notification files present
+      ansible.builtin.assert:
+        that:
+          - _notify_files.results | map(attribute='stat') | map(attribute='exists') | list | select() | list | length == 3
+
+    - name: Read PAM hook files
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /etc/pam.d/sudo
+        - /etc/pam.d/su
+      register: _pam_files
+
+    - name: Assert PAM hooks present
+      ansible.builtin.assert:
+        that:
+          - "'/usr/local/bin/login-notify sudo' in (_pam_files.results[0].content | b64decode)"
+          - "'/usr/local/bin/login-notify su' in (_pam_files.results[1].content | b64decode)"
+
+    # --- Functional batching test ------------------------------------------
+    # Replace the sender with a stub that records each invocation, fire several
+    # login events within the batch window, and assert they collapse into a
+    # single notification containing every event.
+    - name: Deploy stub sender
+      ansible.builtin.copy:
+        dest: /usr/local/bin/tg-send.sh
+        content: |
+          #!/bin/bash
+          printf '%s\n' "CALL:$1" >> /tmp/tg-calls.log
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Clear stub log
+      ansible.builtin.file:
+        path: /tmp/tg-calls.log
+        state: absent
+
+    - name: Emit several login events in a burst
+      ansible.builtin.command: /usr/local/bin/login-notify ssh
+      environment:
+        SSH_CLIENT: "{{ item }} 55555 22"
+        SSH_CONNECTION: "{{ item }} 55555 10.0.0.1 22"
+        USER: alice
+      loop:
+        - 1.2.3.4
+        - 5.6.7.8
+        - 9.10.11.12
+        - 13.14.15.16
+        - 17.18.19.20
+      changed_when: false
+
+    - name: Wait for the batch window
+      ansible.builtin.pause:
+        seconds: 10
+
+    - name: Read stub call log
+      ansible.builtin.slurp:
+        src: /tmp/tg-calls.log
+      register: _tg_calls
+
+    - name: Assert events were batched into a single notification
+      ansible.builtin.assert:
+        that:
+          - (_tg_calls.content | b64decode | regex_findall('CALL:') | length) == 1
+          - "'1.2.3.4' in (_tg_calls.content | b64decode)"
+          - "'17.18.19.20' in (_tg_calls.content | b64decode)"

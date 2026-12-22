@@ -1,0 +1,18 @@
+---
+- name: Prepare
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    # Seed carol with a stale key so the role's exclusive rotation removes it.
+    - name: Ensure carol exists
+      ansible.builtin.user:
+        name: carol
+        shell: /bin/bash
+        state: present
+
+    - name: Add a stale key
+      ansible.posix.authorized_key:
+        user: carol
+        key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIstale stale@example"
+        state: present
