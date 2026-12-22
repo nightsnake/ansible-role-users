@@ -1,23 +1,44 @@
 #!/bin/bash
+# {{ ansible_managed }}
+#
+# Send a notification to Telegram, preferring IPv6 when the host has global
+# IPv6 connectivity, falling back to IPv4, and finally to email.
 
-GROUP_ID={{ users_tg_group }}
-BOT_TOKEN={{ users_tg_token }}
-
-# this 3 checks (if) are not necessary but should be convenient
-if [ "$1" == "-h" ]; then
-  echo "Usage: `basename $0` \"text message\""
-  exit 0
-fi
-
-if [ -z "$1" ]
-  then
-    echo "Add message text as second arguments"
-    exit 0
-fi
+GROUP_ID="{{ users_tg_group }}"
+BOT_TOKEN="{{ users_tg_token }}"
+FALLBACK_EMAIL="{{ users_notification_email | default('') }}"
+SUBJECT_PREFIX="{{ users_notification_subject_prefix | default('[login-notify]') }}"
 
 if [ "$#" -ne 1 ]; then
-    echo "You can pass only one argument. For string with spaces put it on quotes"
-    exit 0
+    echo "Usage: $(basename "$0") \"text message\"" >&2
+    exit 1
 fi
+MESSAGE="$1"
 
-curl -4 -s -o /dev/null --data "text=$1" --data "chat_id=$GROUP_ID" --data "disable_web_page_preview=true" --data "parse_mode=markdown" 'https://api.telegram.org/bot'$BOT_TOKEN'/sendMessage' > /dev/null
+# True when the host has a global unicast IPv6 address (2000::/3, scope 00).
+ipv6_available() {
+    [ -r /proc/net/if_inet6 ] || return 1
+    awk '$1 ~ /^[23]/ && $4 == "00" { found = 1; exit } END { exit !found }' /proc/net/if_inet6
+}
+
+# Send via Telegram using the given address family (4 or 6).
+telegram_send() {
+    local family="$1"
+    curl -"$family" -s -o /dev/null \
+        --data-urlencode "text=${MESSAGE}" \
+        --data-urlencode "chat_id=${GROUP_ID}" \
+        --data "disable_web_page_preview=true" \
+        "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage"
+}
+
+# Last-resort delivery: email the message to the configured address.
+email_send() {
+    [ -n "$FALLBACK_EMAIL" ] || return 1
+    printf '%s\n' "$MESSAGE" | mail -s "${SUBJECT_PREFIX} $(hostname -f)" "$FALLBACK_EMAIL"
+}
+
+if ipv6_available; then
+    telegram_send 6 || telegram_send 4 || email_send
+else
+    telegram_send 4 || telegram_send 6 || email_send
+fi

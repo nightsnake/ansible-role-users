@@ -1,0 +1,71 @@
+---
+- name: Install mail client for email fallback
+  ansible.builtin.package:
+    name: "{{ 'bsd-mailx' if ansible_facts.os_family == 'Debian' else 's-nail' }}"
+    state: present
+  when:
+    - users_notifications_enabled | bool
+    - users_notification_email | length > 0
+
+- name: Deploy tg-send.sh
+  ansible.builtin.template:
+    src: tg-send.sh.j2
+    dest: /usr/local/bin/tg-send.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: users_notifications_enabled | bool
+
+- name: Deploy login notification script
+  ansible.builtin.template:
+    src: login-notify.sh.j2
+    dest: /usr/local/bin/login-notify
+    owner: root
+    group: root
+    mode: "0755"
+  when: users_notifications_enabled | bool
+
+- name: Install interactive login hook
+  ansible.builtin.copy:
+    src: login-notify-profile.sh
+    dest: /etc/profile.d/login-notify.sh
+    owner: root
+    group: root
+    mode: "0755"
+  when: users_notifications_enabled | bool
+
+- name: Enable sudo notification via PAM
+  ansible.builtin.lineinfile:
+    path: /etc/pam.d/sudo
+    line: session optional pam_exec.so /usr/local/bin/login-notify sudo
+    regexp: '^session\s+optional\s+pam_exec\.so /usr/local/bin/login-notify sudo\s*$'
+    insertafter: EOF
+  when: users_notifications_enabled | bool
+
+- name: Enable su notification via PAM
+  ansible.builtin.lineinfile:
+    path: /etc/pam.d/su
+    line: session optional pam_exec.so /usr/local/bin/login-notify su
+    regexp: '^session\s+optional\s+pam_exec\.so /usr/local/bin/login-notify su\s*$'
+    insertafter: EOF
+  when: users_notifications_enabled | bool
+
+- name: Remove notification scripts when disabled
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/tg-send.sh
+    - /usr/local/bin/login-notify
+    - /etc/profile.d/login-notify.sh
+  when: not (users_notifications_enabled | bool)
+
+- name: Remove PAM notification hooks when disabled
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    regexp: '^session\s+optional\s+pam_exec\.so /usr/local/bin/login-notify'
+    state: absent
+  loop:
+    - /etc/pam.d/sudo
+    - /etc/pam.d/su
+  when: not (users_notifications_enabled | bool)

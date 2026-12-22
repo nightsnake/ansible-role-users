@@ -1,0 +1,75 @@
+#!/bin/bash
+# {{ ansible_managed }}
+#
+# Record a login / privilege-escalation event and dispatch a *batched*
+# notification. Called as:
+#   login-notify ssh   (interactive SSH login, from /etc/profile.d)
+#   login-notify sudo  (from pam_exec in /etc/pam.d/sudo)
+#   login-notify su    (from pam_exec in /etc/pam.d/su)
+
+QUEUE="/var/tmp/login-notify.queue"
+LOCK="/var/tmp/login-notify.lock"
+FLUSH_LOCK="/var/tmp/login-notify.flush.lock"
+BATCH_WINDOW="{{ users_notification_batch_window | default(10) }}"
+SENDER="/usr/local/bin/tg-send.sh"
+
+source="${1:-ssh}"
+timestamp="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+host="$(hostname -f)"
+
+case "$source" in
+    ssh)
+        ip="$(echo "$SSH_CONNECTION" | awk '{print $1}')"
+        user="${USER:-$(whoami)}"
+        event="[ssh] ${user} from ${ip:-unknown}"
+        ;;
+    sudo)
+        caller="${SUDO_USER:-$PAM_RUSER}"
+        target="${PAM_USER:-root}"
+        event="[sudo] ${caller:-unknown} -> ${target}"
+        ;;
+    su)
+        caller="${PAM_RUSER:-unknown}"
+        target="${PAM_USER:-root}"
+        event="[su] ${caller} -> ${target}"
+        ;;
+    *)
+        event="[login] ${USER:-unknown}"
+        ;;
+esac
+
+# 1. Append the event to the queue (flock keeps concurrent writers from
+#    interleaving lines).
+{
+    flock -x 9
+    printf '%s %s %s\n' "$timestamp" "$host" "$event" >> "$QUEUE"
+} 9>"$LOCK"
+
+# 2. Debounced, detached flush. Only the first notifier in a batch window wins
+#    the flush lock and sends; every other event that arrives during the window
+#    is drained into the same message, so a burst (e.g. an ansible run) becomes
+#    a single notification. Detached + stdio closed so login/PAM is never
+#    blocked by the send.
+(
+    exec 8>"$FLUSH_LOCK"
+    flock -n 8 || exit 0
+
+    sleep "$BATCH_WINDOW"
+
+    msg_file="$(mktemp /var/tmp/login-notify.msg.XXXXXX)"
+    {
+        flock -x 9
+        if [ -s "$QUEUE" ]; then
+            {
+                echo "Login activity on ${host}:"
+                cat "$QUEUE"
+            } > "$msg_file"
+            : > "$QUEUE"
+        fi
+    } 9>"$LOCK"
+
+    if [ -s "$msg_file" ]; then
+        "$SENDER" "$(cat "$msg_file")"
+        rm -f "$msg_file"
+    fi
+) </dev/null >/dev/null 2>&1 &

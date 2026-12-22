@@ -1,101 +1,103 @@
 ---
-- name: Add groups for default users
+- name: Merge managed user lists
+  ansible.builtin.set_fact:
+    _all_users: "{{ users_default + users }}"
+
+- name: Collect groups to create
+  ansible.builtin.set_fact:
+    _groups_to_create: "{{ (users_groups + (_all_users | map(attribute='groups', default=[]) | list | flatten)) | unique }}"
+
+- name: Create per-user groups
   ansible.builtin.group:
     name: "{{ item.name }}"
-  loop:
-    "{{ users_default }}"
-  tags: users
+    state: present
+  loop: "{{ _all_users }}"
 
-- name: Add groups for additional users
+- name: Create additional groups
   ansible.builtin.group:
-    name: "{{ item.name }}"
-  loop:
-    "{{ users }}"
-  tags: users
+    name: "{{ item }}"
+    state: present
+  loop: "{{ _groups_to_create }}"
 
-- name: Add additional groups
-  ansible.builtin.group:
-    name: "{{ item.name }}"
-  loop:
-    "{{ users_groups }}"
-  tags: users
-
-- name: Add default user
+- name: Create users
   ansible.builtin.user:
     name: "{{ item.name }}"
     group: "{{ item.name }}"
     create_home: "{{ item.create_home | default(true) }}"
     home: "{{ item.homedir | default('/home/' + item.name) }}"
-    shell: "{{ item.shell }}"
+    shell: "{{ item.shell | default('/bin/bash') }}"
     append: "{{ item.append | default(false) }}"
     groups: "{{ item.groups | default(omit) }}"
     force: "{{ item.force | default(omit) }}"
     remove: "{{ item.remove | default(omit) }}"
     state: "{{ item.state | default('present') }}"
-  loop: "{{ users_default }}"
-  tags: users
+  loop: "{{ _all_users }}"
 
-- name: Add additional users
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    group: "{{ item.name }}"
-    create_home: "{{ item.create_home | default(true) }}"
-    home: "{{ item.homedir | default('/home/' + item.name) }}"
-    shell: "{{ item.shell }}"
-    append: "{{ item.append | default(false) }}"
-    groups: "{{ item.groups | default(omit) }}"    
-    force: "{{ item.force | default(omit) }}"
-    remove: "{{ item.remove | default(omit) }}"
-    state: "{{ item.state | default('present') }}"    
-  loop: "{{ users }}"
-  tags: users
+- name: Replace authorized SSH keys (rotation)
+  ansible.posix.authorized_key:
+    user: "{{ item.name }}"
+    key: "{{ item.ssh_key | join('\n') }}"
+    state: present
+    exclusive: true
+  loop: "{{ _all_users | selectattr('ssh_key', 'defined') | list }}"
+  when:
+    - item.ssh_key_exclusive | default(users_ssh_key_exclusive) | bool
+    - item.ssh_key | length > 0
 
-- name: Set ssh key for users
+- name: Add authorized SSH keys
   ansible.posix.authorized_key:
     user: "{{ item.0.name }}"
-    #state: "{{ item.0.state | default('present') }}" #will heritate status from user
     key: "{{ item.1 }}"
-  loop:
-    "{{ users_default | subelements('ssh_key') }}"
+    state: present
+  loop: "{{ _all_users | selectattr('ssh_key', 'defined') | subelements('ssh_key') }}"
+  when: not (item.0.ssh_key_exclusive | default(users_ssh_key_exclusive) | bool)
 
-  when: item.0.ssh_key is defined
-  tags: users
-
-- name: Set ssh key for additional users
-  ansible.posix.authorized_key:
-    user: "{{ item.0.name }}"
-    #state: "{{ item.0.state | default('present') }}" #will heritate status from user
-    key: "{{ item.1 }}"
-  loop:
-    "{{ users | subelements('ssh_key') }}"
-
-  when: item.0.ssh_key is defined
-  tags: users
-
-- name: Remove users
-  ansible.builtin.user:
-    name: "{{ item.name }}"
-    remove: true
-    state: absent
-  loop: "{{ removed }}"
-  tags: users
-
-- name: Enable telegram notification about login
+- name: Grant passwordless sudo
   ansible.builtin.template:
-    src: tg-send.sh.j2
-    dest: /usr/bin/tg-send.sh
+    src: sudoers-nopasswd.j2
+    dest: "/etc/sudoers.d/ansible-{{ item.name }}"
     owner: root
     group: root
-    mode: '0755'
-  tags: users
-  when: users_tg_notifications is true
+    mode: "0440"
+    validate: visudo -cf %s
+  loop: "{{ _all_users }}"
+  when: item.nopasswd | default(false) | bool
 
-- name: Enable telegram notification about login
-  ansible.builtin.copy:
-    src: login-notify.sh
-    dest: /etc/profile.d/login-notify.sh
-    owner: root
-    group: root
-    mode: '0755'
-  tags: users
-  when: users_tg_notifications is true
+- name: Revoke passwordless sudo
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/ansible-{{ item.name }}"
+    state: absent
+  loop: "{{ _all_users }}"
+  when: not (item.nopasswd | default(false) | bool)
+
+- name: Remove explicitly listed users
+  ansible.builtin.user:
+    name: "{{ item }}"
+    state: absent
+    remove: true
+  loop: "{{ users_remove }}"
+
+- name: Gather local users
+  ansible.builtin.getent:
+    database: passwd
+  when: users_remove_unknown | bool
+
+- name: Determine usernames to keep
+  ansible.builtin.set_fact:
+    _keep_usernames: "{{ (_all_users | map(attribute='name') | list) | union(users_keep_users) }}"
+  when: users_remove_unknown | bool
+
+- name: Remove unknown users with a login shell
+  ansible.builtin.user:
+    name: "{{ item.key }}"
+    state: absent
+    remove: true
+  loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  when:
+    - users_remove_unknown | bool
+    - item.value[1] | int >= users_min_uid | int
+    - item.value[5] not in users_nologin_shells
+    - item.key not in _keep_usernames
+
+- name: Configure login notifications
+  ansible.builtin.include_tasks: notify.yml
