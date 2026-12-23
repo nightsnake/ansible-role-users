@@ -6,7 +6,7 @@ notifications on **Debian/Ubuntu** and **RHEL/Rocky/Alma/Fedora** hosts.
 ## Features
 
 * Create users, per-user groups and extra groups, with fine control over shell,
-  home directory, supplementary groups and sudo.
+  home directory and supplementary groups.
 * Manage `authorized_keys`, including **SSH key rotation** (replace all keys with
   the ones in vars).
 * Explicitly remove users, or **remove unknown users** — everyone with a real
@@ -14,6 +14,10 @@ notifications on **Debian/Ubuntu** and **RHEL/Rocky/Alma/Fedora** hosts.
 * Optional **login notifications** to Telegram (with IPv6 auto-detection and an
   **email fallback**) for SSH logins and for privilege escalation (`sudo`/`su`),
   with **batching** so bursts (e.g. an ansible run) become a single message.
+
+Sudo privileges are **not** managed by this role — use
+[`weareinteractive.sudo`](https://github.com/weareinteractive/ansible-sudo) (or
+your own sudoers handling) for that.
 
 ## Requirements
 
@@ -45,12 +49,17 @@ users:
     append: true                     # add to existing groups instead of replacing
     homedir: /home/alice             # default: /home/<name>
     create_home: true
-    nopasswd: true                   # drop /etc/sudoers.d/ansible-alice (NOPASSWD)
     ssh_key:                         # authorized_keys
       - "ssh-ed25519 AAAA..."
     ssh_key_exclusive: true          # per-user key rotation (see below)
     state: present                   # present | absent
 ```
+
+The `groups` list only controls the user's *supplementary groups* (membership
+in the `sudo`/`wheel` group etc.). Actual sudo *privileges* (NOPASSWD rules,
+per-user sudoers entries) are not configured here — see the
+[`weareinteractive.sudo`](https://github.com/weareinteractive/ansible-sudo)
+role.
 
 ### SSH key handling
 
@@ -128,9 +137,16 @@ Setting `users_notifications_enabled: false` removes all hooks again.
               - "ssh-ed25519 AAAA...alice"
           - name: bob
             shell: /bin/bash
-            nopasswd: true
         users_groups:
           - ops
+
+    # Sudo is handled by a dedicated role:
+    - role: weareinteractive.sudo
+      vars:
+        sudo_users:
+          - name: alice
+            nopasswd: true
+            commands: ALL
 ```
 
 ### Rotate an SSH key (remove all others)
@@ -205,8 +221,11 @@ Or globally for every managed user:
   `users_groups` and any group referenced in a user's `groups` list.
 * `users` and `users_default` are treated identically; they are two lists only
   for your convenience.
-* `nopasswd: true` writes `/etc/sudoers.d/ansible-<name>` (validated with
-  `visudo -cf`); setting it back to `false` removes that file.
+* Sudo privileges are **not** managed by this role. Adding a user to the
+  `sudo`/`wheel` group only grants *group membership*; the actual sudoers rules
+  (NOPASSWD, allowed commands, …) are left to the
+  [`weareinteractive.sudo`](https://github.com/weareinteractive/ansible-sudo)
+  role or your own handling.
 * `users_remove` and `users_remove_unknown` remove the home directory as well
   (`remove: true`).
 * Notification hooks are installed only when `users_notifications_enabled` is

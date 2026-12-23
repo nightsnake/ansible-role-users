@@ -8,11 +8,13 @@
 #     shell: "/bin/bash"
 #     groups: [sudo, docker]
 #     append: true
-#     nopasswd: true          # drop a /etc/sudoers.d/ansible-<name> NOPASSWD rule
 #     ssh_key:                # list of authorized public keys
 #       - "ssh-ed25519 AAAA..."
 #     ssh_key_exclusive: true # replace authorized_keys with exactly these keys
 #     state: present          # present | absent
+#
+# Sudo privileges are NOT managed here — use the weareinteractive.sudo role
+# (or your own sudoers handling) for that.
 #
 # `users_default` and `users` are treated identically; they are provided as two
 # lists only for your convenience when grouping them in your inventory.

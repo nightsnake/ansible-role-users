@@ -33,16 +33,6 @@
         that:
           - "'alice@example' in (_alice_keys.content | b64decode)"
 
-    - name: Check bob passwordless sudo file
-      ansible.builtin.stat:
-        path: /etc/sudoers.d/ansible-bob
-      register: _bob_sudoers
-
-    - name: Assert bob sudoers file present
-      ansible.builtin.assert:
-        that:
-          - _bob_sudoers.stat.exists
-
     - name: Check notification files
       ansible.builtin.stat:
         path: "{{ item }}"

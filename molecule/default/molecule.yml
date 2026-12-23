@@ -48,7 +48,6 @@ provisioner:
               - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIalice alice@example"
           - name: bob
             shell: /bin/bash
-            nopasswd: true
             ssh_key:
               - "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIbob bob@example"
         users_groups:

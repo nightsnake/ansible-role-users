@@ -52,24 +52,6 @@
   loop: "{{ _all_users | selectattr('ssh_key', 'defined') | subelements('ssh_key') }}"
   when: not (item.0.ssh_key_exclusive | default(users_ssh_key_exclusive) | bool)
 
-- name: Grant passwordless sudo
-  ansible.builtin.template:
-    src: sudoers-nopasswd.j2
-    dest: "/etc/sudoers.d/ansible-{{ item.name }}"
-    owner: root
-    group: root
-    mode: "0440"
-    validate: visudo -cf %s
-  loop: "{{ _all_users }}"
-  when: item.nopasswd | default(false) | bool
-
-- name: Revoke passwordless sudo
-  ansible.builtin.file:
-    path: "/etc/sudoers.d/ansible-{{ item.name }}"
-    state: absent
-  loop: "{{ _all_users }}"
-  when: not (item.nopasswd | default(false) | bool)
-
 - name: Remove explicitly listed users
   ansible.builtin.user:
     name: "{{ item }}"
